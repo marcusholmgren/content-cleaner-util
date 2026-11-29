@@ -105,4 +105,26 @@ describe('RedactorEditor.svelte Custom Dictionary UI', () => {
 		const highlightSpan = page.getByTestId('highlight-layer').getByText('811218-9876');
 		await expect.element(highlightSpan).toHaveAttribute('data-verification-highlighted', 'true');
 	});
+
+	it('switches to numbered labels and restores a pasted AI reply', async () => {
+		render(RedactorEditor);
+
+		await page.getByTestId('label-mode-numbered').click();
+		await expect.element(page.getByTestId('empty-mapping')).toBeInTheDocument();
+
+		const textarea = page.getByPlaceholder('Paste your text here...');
+		await textarea.fill('Contact anna@x.se or erik@x.se');
+
+		const preview = page.getByTestId('sanitized-preview');
+		await expect.element(preview).toHaveTextContent('Contact [EMAIL_1] or [EMAIL_2]');
+
+		await page.getByLabelText('AI response with placeholders').fill('Reply to [EMAIL_2] first.');
+		await expect
+			.element(page.getByTestId('restored-output'))
+			.toHaveTextContent('Reply to erik@x.se first.');
+
+		await page.getByTestId('clear-mapping-btn').click();
+		await expect.element(preview).toHaveTextContent('Contact [EMAIL_1] or [EMAIL_2]');
+		await expect.element(page.getByTestId('restored-output')).not.toBeInTheDocument();
+	});
 });

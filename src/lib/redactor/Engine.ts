@@ -1128,9 +1128,23 @@ export function decodeEntitiesFromBuffer(buffer: Int32Array): RedactionEntity[] 
 }
 
 /**
- * Apply redactions to raw text using safe default substitutions ([NAME], [ORG], [IP], [CUSTOM], etc.)
+ * Resolves the replacement label for a single entity. `original` is the raw matched text.
+ * Returning `null`/`undefined` falls back to the generic label from REDACTION_LABELS.
  */
-export function applyRedactions(text: string, entities: RedactionEntity[]): string {
+export type RedactionLabelResolver = (
+	entity: RedactionEntity,
+	original: string
+) => string | null | undefined;
+
+/**
+ * Apply redactions to raw text using safe default substitutions ([NAME], [ORG], [IP], [CUSTOM], etc.)
+ * An optional `resolveLabel` can supply per-entity labels (e.g. numbered pseudonyms).
+ */
+export function applyRedactions(
+	text: string,
+	entities: RedactionEntity[],
+	resolveLabel?: RedactionLabelResolver
+): string {
 	if (!text || !entities || entities.length === 0) return text;
 
 	const sorted = [...entities].sort((a, b) => a.start - b.start);
@@ -1150,7 +1164,8 @@ export function applyRedactions(text: string, entities: RedactionEntity[]): stri
 		if (entity.start < lastIndex || entity.end <= entity.start) continue;
 
 		result += text.slice(lastIndex, entity.start);
-		result += REDACTION_LABELS[entity.type] ?? `[${entity.type}]`;
+		const custom = resolveLabel?.(entity, text.slice(entity.start, entity.end));
+		result += custom || (REDACTION_LABELS[entity.type] ?? `[${entity.type}]`);
 		lastIndex = entity.end;
 	}
 	result += text.slice(lastIndex);
