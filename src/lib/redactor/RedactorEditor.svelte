@@ -2,7 +2,17 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { buildHighlightSegments, getViewportCharRange, validateCustomRule } from './Engine';
 	import { RedactorState } from './redactor.svelte';
+	import type { LabelMode } from './Pseudonymizer';
 	import type { CustomRule, CustomRuleType, EntityType, RedactionEntity } from './types';
+
+	const LABEL_MODES: Array<{ mode: LabelMode; label: string; title: string }> = [
+		{ mode: 'GENERIC', label: 'Generic', title: 'Every name becomes [NAME], every org [ORG], ...' },
+		{
+			mode: 'NUMBERED',
+			label: 'Numbered',
+			title: 'Each distinct value gets a stable tag like [PERSON_1], reversible via Restore'
+		}
+	];
 
 	const redactorState = new RedactorState();
 
@@ -12,7 +22,9 @@
 	let viewportHeight = $state(256);
 	let copied = $state(false);
 	let showCopyDisclaimerToast = $state(false);
+	let restoredCopied = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
+	let restoredCopyTimeout: ReturnType<typeof setTimeout> | null = null;
 	let toastTimeout: ReturnType<typeof setTimeout> | null = null;
 
 	// Custom Rule Builder form state
@@ -186,6 +198,19 @@
 		}, 5000);
 	}
 
+	async function copyRestored() {
+		const text = redactorState.restoreResult.text;
+		if (!text) return;
+		if (typeof navigator !== 'undefined' && navigator.clipboard) {
+			await navigator.clipboard.writeText(text);
+		}
+		restoredCopied = true;
+		if (restoredCopyTimeout) clearTimeout(restoredCopyTimeout);
+		restoredCopyTimeout = setTimeout(() => {
+			restoredCopied = false;
+		}, 2000);
+	}
+
 	function getHighlightClass(entity: RedactionEntity, isVerificationHighlighted = false): string {
 		const isAmbiguous =
 			entity.ambiguous || entity.type === 'AMBIGUOUS_PER' || entity.type === 'AMBIGUOUS_ORG';
@@ -228,6 +253,7 @@
 	onDestroy(() => {
 		if (copyTimeout) clearTimeout(copyTimeout);
 		if (toastTimeout) clearTimeout(toastTimeout);
+		if (restoredCopyTimeout) clearTimeout(restoredCopyTimeout);
 		redactorState.destroy();
 	});
 </script>
@@ -272,15 +298,37 @@
 			{/each}
 		</div>
 
-		<label class="flex cursor-pointer items-center gap-1.5 font-medium text-gray-700">
-			<input
-				type="checkbox"
-				class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-				checked={redactorState.aggressiveMode}
-				onchange={(e) => redactorState.setAggressiveMode((e.target as HTMLInputElement).checked)}
-			/>
-			Aggressive Mode
-		</label>
+		<div class="flex flex-wrap items-center gap-3">
+			<div class="flex items-center gap-1.5" role="group" aria-label="Redaction labels">
+				<span class="font-semibold text-gray-700">Labels:</span>
+				<div class="inline-flex overflow-hidden rounded border border-gray-200">
+					{#each LABEL_MODES as item (item.mode)}
+						<button
+							type="button"
+							class="px-2 py-1 transition {redactorState.labelMode === item.mode
+								? 'bg-blue-600 text-white'
+								: 'bg-gray-50 text-gray-600 hover:bg-gray-100'}"
+							aria-pressed={redactorState.labelMode === item.mode}
+							title={item.title}
+							data-testid="label-mode-{item.mode.toLowerCase()}"
+							onclick={() => redactorState.setLabelMode(item.mode)}
+						>
+							{item.label}
+						</button>
+					{/each}
+				</div>
+			</div>
+
+			<label class="flex cursor-pointer items-center gap-1.5 font-medium text-gray-700">
+				<input
+					type="checkbox"
+					class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+					checked={redactorState.aggressiveMode}
+					onchange={(e) => redactorState.setAggressiveMode((e.target as HTMLInputElement).checked)}
+				/>
+				Aggressive Mode
+			</label>
+		</div>
 	</div>
 
 	{#if redactorState.verificationWarnings.length > 0}
@@ -469,6 +517,104 @@
 					data-testid="sanitized-preview">{redactorState.sanitizedText}</pre>
 			</div>
 		</div>
+	{/if}
+
+	{#if redactorState.labelMode === 'NUMBERED'}
+		<!-- Pseudonym Mapping & Restore -->
+		<section
+			class="rounded border border-gray-200 bg-white p-4 shadow-2xs"
+			aria-labelledby="restore-heading"
+			data-testid="restore-section"
+		>
+			<div class="mb-3 flex flex-wrap items-start justify-between gap-2">
+				<div>
+					<h3 id="restore-heading" class="text-base font-semibold text-gray-900">
+						Restore AI Response
+					</h3>
+					<p class="text-xs text-gray-500">
+						Paste a reply that uses placeholders like [PERSON_1] to swap the original values back
+						in. Runs locally; the mapping is kept in memory only and is lost on reload.
+					</p>
+				</div>
+				<button
+					type="button"
+					class="rounded border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50"
+					data-testid="clear-mapping-btn"
+					disabled={redactorState.pseudonymEntries.length === 0}
+					onclick={() => redactorState.clearPseudonyms()}
+				>
+					Clear mapping
+				</button>
+			</div>
+
+			{#if redactorState.pseudonymEntries.length === 0}
+				<p
+					class="rounded border border-dashed border-gray-200 py-4 text-center text-xs text-gray-500"
+					data-testid="empty-mapping"
+				>
+					No placeholders yet. Redacted values get a numbered placeholder as they are detected.
+				</p>
+			{:else}
+				<details class="mb-3 rounded border border-gray-200 text-xs">
+					<summary class="cursor-pointer px-3 py-2 font-medium text-gray-700">
+						Placeholder mapping ({redactorState.pseudonymEntries.length})
+					</summary>
+					<table class="min-w-full divide-y divide-gray-200 text-left" data-testid="mapping-table">
+						<tbody class="divide-y divide-gray-100 font-mono">
+							{#each redactorState.pseudonymEntries as entry (entry.placeholder)}
+								<tr>
+									<td class="px-3 py-1.5 whitespace-nowrap text-blue-700">{entry.placeholder}</td>
+									<td class="px-3 py-1.5 break-all text-gray-900">{entry.original}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</details>
+
+				<label for="restore-input" class="mb-1 block text-xs font-medium text-gray-700">
+					AI response with placeholders
+				</label>
+				<textarea
+					id="restore-input"
+					class="h-32 w-full resize-y rounded border border-gray-300 p-3 font-mono text-sm text-gray-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+					placeholder="Paste the reply here..."
+					value={redactorState.restoreInput}
+					oninput={(e) => redactorState.setRestoreInput((e.target as HTMLTextAreaElement).value)}
+				></textarea>
+
+				{#if redactorState.restoreInput}
+					{#if redactorState.restoreResult.unknownPlaceholders.length > 0}
+						<p
+							class="mt-2 rounded border border-amber-400 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+							role="alert"
+							data-testid="unknown-placeholders"
+						>
+							Unknown placeholder(s) left as-is: {redactorState.restoreResult.unknownPlaceholders.join(
+								', '
+							)}. The reply may reference values that were never in your text.
+						</p>
+					{/if}
+					<div class="mt-2 rounded border border-gray-200 bg-gray-50 p-3">
+						<div class="mb-1 flex items-center justify-between gap-2">
+							<h4 class="text-xs font-semibold tracking-wide text-gray-500 uppercase">
+								Restored ({redactorState.restoreResult.restoredCount}
+								{redactorState.restoreResult.restoredCount === 1 ? 'value' : 'values'})
+							</h4>
+							<button
+								type="button"
+								class="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white transition hover:bg-blue-700"
+								onclick={copyRestored}
+							>
+								{restoredCopied ? 'Copied!' : 'Copy Restored'}
+							</button>
+						</div>
+						<pre
+							class="max-h-60 overflow-auto font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-gray-800"
+							data-testid="restored-output">{redactorState.restoreResult.text}</pre>
+					</div>
+				{/if}
+			{/if}
+		</section>
 	{/if}
 
 	<!-- Custom Redaction Dictionary & Rule Manager -->

@@ -5,6 +5,16 @@ import {
 	verifySanitizedText,
 	type VerificationResult
 } from './Engine';
+import {
+	assignPseudonyms,
+	createPseudonymMap,
+	findUnredactedRepeats,
+	listPseudonyms,
+	lookupPseudonym,
+	restorePseudonyms,
+	type LabelMode,
+	type PseudonymMap
+} from './Pseudonymizer';
 import { WorkerManager } from './WorkerManager';
 import type {
 	CustomRule,
@@ -26,6 +36,10 @@ export class RedactorState {
 	verificationWarnings = $state<string[]>([]);
 	verificationReports = $state<VerificationReport[]>([]);
 	errorMessage = $state<string | null>(null);
+	labelMode = $state<LabelMode>('GENERIC');
+	/** In-memory only: maps placeholders back to originals. Never persisted or sent anywhere. */
+	pseudonymMap = $state<PseudonymMap>(createPseudonymMap());
+	restoreInput = $state('');
 
 	workerManager: WorkerManager;
 	customRuleStore: CustomRuleStore;
@@ -48,8 +62,18 @@ export class RedactorState {
 	}
 
 	sanitizedText = $derived.by(() => {
-		return applyRedactions(this.rawText, this.entities);
+		if (this.labelMode !== 'NUMBERED') {
+			return applyRedactions(this.rawText, this.entities);
+		}
+		const map = this.pseudonymMap;
+		return applyRedactions(this.rawText, this.entities, (entity, original) =>
+			lookupPseudonym(map, entity, original)
+		);
 	});
+
+	pseudonymEntries = $derived(listPseudonyms(this.pseudonymMap));
+
+	restoreResult = $derived(restorePseudonyms(this.restoreInput, this.pseudonymMap));
 
 	canCopy = $derived.by(() => {
 		return this.rawText.trim().length > 0 && !this.isProcessing && !this.isScanStale;
@@ -121,6 +145,7 @@ export class RedactorState {
 			if (result.jobId >= this.lastJobId) {
 				this.lastJobId = result.jobId;
 				this.entities = result.entities ?? [];
+				this.refreshPseudonyms();
 				this.isScanStale = false;
 				this.verificationReports = result.verificationReports ?? [];
 				if (result.runtimeDevice) {
@@ -147,6 +172,27 @@ export class RedactorState {
 		this.entities = this.entities.map((entity, i) =>
 			i === index ? { ...entity, redacted: entity.redacted === false } : entity
 		);
+		this.refreshPseudonyms();
+	}
+
+	/** Assigns placeholders to newly redacted values; existing assignments never change. */
+	private refreshPseudonyms() {
+		this.pseudonymMap = assignPseudonyms(this.rawText, this.entities, this.pseudonymMap);
+	}
+
+	setLabelMode(mode: LabelMode) {
+		this.labelMode = mode;
+	}
+
+	setRestoreInput(text: string) {
+		this.restoreInput = text;
+	}
+
+	/** Forgets every placeholder mapping (and the pasted reply), then renumbers the current text. */
+	clearPseudonyms() {
+		this.pseudonymMap = createPseudonymMap();
+		this.restoreInput = '';
+		this.refreshPseudonyms();
 	}
 
 	setAggressiveMode(enabled: boolean) {
@@ -211,6 +257,18 @@ export class RedactorState {
 			};
 		}
 		const result = verifySanitizedText(this.sanitizedText);
+		const repeats = findUnredactedRepeats(this.rawText, this.entities, this.sanitizedText);
+		if (repeats.length > 0) {
+			const shown = repeats
+				.slice(0, 5)
+				.map((v) => `"${v}"`)
+				.join(', ');
+			const more = repeats.length > 5 ? ` and ${repeats.length - 5} more` : '';
+			result.warnings.push(
+				`Redacted value(s) still appear unredacted elsewhere in the text: ${shown}${more}.`
+			);
+			result.valid = false;
+		}
 		this.verificationWarnings = result.warnings;
 		return result;
 	}

@@ -53,4 +53,52 @@ describe('RedactorState copy safety', () => {
 
 		state.destroy();
 	});
+
+	it('numbers pseudonyms stably across edits, restores replies, and clears the mapping', async () => {
+		vi.useFakeTimers();
+		const workerManager = new WorkerManager();
+		workerManager.worker?.terminate();
+		workerManager.worker = null;
+
+		const state = new RedactorState(workerManager);
+		state.setLabelMode('NUMBERED');
+		state.handleInput('Mail anna@x.se and erik@x.se, then anna@x.se again.');
+		await vi.advanceTimersByTimeAsync(120);
+
+		expect(state.sanitizedText).toBe('Mail [EMAIL_1] and [EMAIL_2], then [EMAIL_1] again.');
+
+		// Rescan with edited text: existing numbers stay, new values get the next number
+		state.handleInput('Ask erik@x.se and lars@x.se.');
+		await vi.advanceTimersByTimeAsync(120);
+		expect(state.sanitizedText).toBe('Ask [EMAIL_2] and [EMAIL_3].');
+
+		// Restore still works for values no longer in the input
+		state.setRestoreInput('Forward [EMAIL_1] to [EMAIL_3]; ignore [EMAIL_7].');
+		expect(state.restoreResult.text).toBe('Forward anna@x.se to lars@x.se; ignore [EMAIL_7].');
+		expect(state.restoreResult.unknownPlaceholders).toEqual(['[EMAIL_7]']);
+
+		// Generic mode keeps the old behaviour without losing the mapping
+		state.setLabelMode('GENERIC');
+		expect(state.sanitizedText).toBe('Ask [EMAIL] and [EMAIL].');
+		expect(state.pseudonymEntries).toHaveLength(3);
+
+		state.setLabelMode('NUMBERED');
+		state.clearPseudonyms();
+		expect(state.restoreInput).toBe('');
+		expect(state.sanitizedText).toBe('Ask [EMAIL_1] and [EMAIL_2].');
+
+		state.destroy();
+	});
+
+	it('blocks copy when a redacted value still appears unredacted elsewhere', () => {
+		const state = new RedactorState();
+		state.rawText = 'Erik called. Later, Erik emailed.';
+		state.entities = [{ type: 'PER', start: 0, end: 4, source: 'NER', confidence: 0.9 }];
+
+		const result = state.verifyBeforeCopy();
+		expect(result.valid).toBe(false);
+		expect(result.warnings.join(' ')).toContain('"Erik"');
+
+		state.destroy();
+	});
 });
