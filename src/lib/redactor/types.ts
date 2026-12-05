@@ -7,6 +7,8 @@ export type EntityType =
 	| 'IP'
 	| 'CREDIT_CARD'
 	| 'SSN'
+	| 'PHONE'
+	| 'ADDRESS'
 	| 'SUSPECTED_TOKEN'
 	| 'AMBIGUOUS_PER'
 	| 'AMBIGUOUS_ORG'
@@ -53,6 +55,8 @@ export interface RedactionEntity {
 export interface ScanConfig {
 	aggressiveMode: boolean;
 	enabledTypes: EntityType[];
+	/** Also run the optional Piiranha model (phone numbers, street addresses). Downloads ~317 MB. */
+	extendedModel?: boolean;
 }
 
 export interface ScanRequest {

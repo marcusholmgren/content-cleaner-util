@@ -22,6 +22,8 @@ export const PSEUDONYM_PREFIXES: Record<EntityType, string> = {
 	IP: 'IP',
 	CREDIT_CARD: 'CARD',
 	SSN: 'SSN',
+	PHONE: 'PHONE',
+	ADDRESS: 'ADDRESS',
 	CUSTOM_RULE: 'CUSTOM'
 };
 
@@ -49,7 +51,7 @@ export function createPseudonymMap(): PseudonymMap {
 /** Types whose values are case-sensitive and must be compared exactly. */
 const CASE_SENSITIVE_TYPES = new Set<EntityType>(['TOKEN', 'SUSPECTED_TOKEN']);
 /** Types where separators are cosmetic (`8112189876` == `811218-9876`). */
-const DIGITS_ONLY_TYPES = new Set<EntityType>(['CREDIT_CARD', 'SSN']);
+const DIGITS_ONLY_TYPES = new Set<EntityType>(['CREDIT_CARD', 'SSN', 'PHONE']);
 
 export function normalizeEntityValue(value: string, type: EntityType): string {
 	if (DIGITS_ONLY_TYPES.has(type)) {

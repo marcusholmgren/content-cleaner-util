@@ -1,4 +1,9 @@
-import { pipeline, env } from '@huggingface/transformers';
+import {
+	AutoModelForTokenClassification,
+	AutoTokenizer,
+	pipeline,
+	env
+} from '@huggingface/transformers';
 import {
 	RegexEngine,
 	CustomRuleEngine,
@@ -11,10 +16,12 @@ import {
 	encodeEntitiesToBuffer,
 	type RawNerToken
 } from '../Engine';
+import { PII_MAX_TOKENS, PII_MODEL_ID, alignPiiTokens, type PiiToken } from '../PiiAligner';
 import type {
 	HostMessage,
 	RedactionEntity,
 	RuntimeDevice,
+	ScanConfig,
 	ScanResultPayload,
 	WorkerMessage
 } from '../types';
@@ -88,6 +95,100 @@ async function initClassifier(): Promise<ClassifierFn> {
 		classifierPromise = null;
 		throw err;
 	}
+}
+
+/**
+ * Optional second model (Piiranha) for phone numbers and street addresses. Loaded on demand and
+ * independent of the BERT classifier, so a failure here never affects the other detectors.
+ * Always runs on WASM: DeBERTa-v2 on WebGPU has not been verified.
+ */
+interface PiiModel {
+	/** Returns per-token labels for `text`, plus the token count. */
+	classify(text: string): Promise<{ tokens: PiiToken[]; tokenCount: number }>;
+}
+
+let piiModelPromise: Promise<PiiModel> | null = null;
+
+async function initPiiModel(): Promise<PiiModel> {
+	try {
+		const tokenizer = await AutoTokenizer.from_pretrained(PII_MODEL_ID);
+		const model = await AutoModelForTokenClassification.from_pretrained(PII_MODEL_ID, {
+			device: 'wasm',
+			dtype: 'q8'
+		});
+		const id2label = (model.config as { id2label?: Record<number, string> }).id2label ?? {};
+
+		return {
+			async classify(text) {
+				const inputs = tokenizer(text, { padding: false, truncation: false });
+				const ids = Array.from(inputs.input_ids.data as ArrayLike<bigint | number>, Number);
+				const logits = (await model(inputs)).logits;
+				const classes = logits.dims[2] as number;
+				const data = logits.data as Float32Array;
+
+				const tokens: PiiToken[] = [];
+				for (let j = 0; j < ids.length; j++) {
+					let best = 0;
+					let bestValue = -Infinity;
+					for (let c = 0; c < classes; c++) {
+						const v = data[j * classes + c];
+						if (v > bestValue) {
+							bestValue = v;
+							best = c;
+						}
+					}
+					let sum = 0;
+					for (let c = 0; c < classes; c++) sum += Math.exp(data[j * classes + c] - bestValue);
+					tokens.push({
+						label: id2label[best] ?? 'O',
+						score: 1 / sum,
+						text: tokenizer.decode([ids[j]], { skip_special_tokens: true })
+					});
+				}
+				return { tokens, tokenCount: ids.length };
+			}
+		};
+	} catch (err) {
+		piiModelPromise = null;
+		throw err;
+	}
+}
+
+function getPiiModel(): Promise<PiiModel> {
+	if (!piiModelPromise) piiModelPromise = initPiiModel();
+	return piiModelPromise;
+}
+
+/** Splits at the whitespace closest to the middle; returns null when there is nothing to split. */
+function splitInHalf(text: string): number | null {
+	const mid = Math.floor(text.length / 2);
+	for (let d = 0; d < mid; d++) {
+		for (const i of [mid - d, mid + d]) {
+			if (i > 0 && i < text.length && /\s/.test(text[i])) return i;
+		}
+	}
+	return null;
+}
+
+/** Runs Piiranha on a chunk, halving it until every piece fits the model's 256-token context. */
+async function classifyPiiChunk(
+	model: PiiModel,
+	chunkText: string,
+	chunkOffset: number,
+	fullText: string,
+	config: ScanConfig
+): Promise<RedactionEntity[]> {
+	const { tokens, tokenCount } = await model.classify(chunkText);
+	if (tokenCount > PII_MAX_TOKENS) {
+		const at = splitInHalf(chunkText);
+		if (at !== null) {
+			return [
+				...(await classifyPiiChunk(model, chunkText.slice(0, at), chunkOffset, fullText, config)),
+				...(await classifyPiiChunk(model, chunkText.slice(at), chunkOffset + at, fullText, config))
+			];
+		}
+	}
+	return alignPiiTokens(tokens, chunkText, chunkOffset, fullText, config);
 }
 
 async function getClassifier(): Promise<ClassifierFn> {
@@ -171,6 +272,26 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 					activeDevice = 'regex-only';
 					console.error('NER Inference failed, returning regex results only', err);
 				}
+			}
+		}
+
+		// Stage 2b (opt-in): Piiranha for phone numbers and street addresses
+		const piiRequested =
+			config?.extendedModel === true &&
+			(enabledTypes.length === 0 || enabledTypes.some((t) => t === 'PHONE' || t === 'ADDRESS'));
+
+		if (piiRequested) {
+			try {
+				const piiModel = await getPiiModel();
+				const zeroMaskedText = createZeroMaskedBuffer(text, [...regexEntities, ...customEntities]);
+				for (const chunk of splitIntoChunks(zeroMaskedText, 100, 16)) {
+					if (shouldSkipChunk(chunk.text)) continue;
+					nerEntities.push(
+						...(await classifyPiiChunk(piiModel, chunk.text, chunk.startOffset, text, config))
+					);
+				}
+			} catch (err) {
+				console.error('Piiranha inference failed, continuing without it', err);
 			}
 		}
 

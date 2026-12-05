@@ -7,6 +7,7 @@ A client-side Svelte 5 application that detects and redacts Personally Identifia
 - **Hybrid Detection Engine**:
   - **Deterministic Regex & Heuristics**: Detects emails, IPv4/IPv6 addresses, API keys / secrets (GitHub, AWS, Stripe, Slack, JWT, UUID), credit card numbers (with Luhn validation), and high-entropy secret tokens.
   - **Machine Learning NER**: In-browser Named Entity Recognition via `@huggingface/transformers` running in a dedicated Web Worker sandbox (WebGPU with WASM fallback).
+- **Optional Phone & Address Model**: Tick "Phone & address model" to also run [Piiranha](https://huggingface.co/onnx-community/piiranha-v1-detect-personal-information-ONNX) (one-time ~317 MB download, cached by the browser, runs on WASM). Used only for phone numbers and street addresses, where it performed well; names, organisations and emails stay with the regex engine and BERT. Note: the original Piiranha model is licensed CC BY-NC-ND 4.0 (non-commercial), and it was not trained on Swedish, so Swedish street names are partly missed.
 - **Two-Layer Synchronized Editor**: Syntax-highlighted overlay decoupled from the transparent input textarea.
 - **Ambiguous Entity Support**: Interactive click-to-toggle redaction for ambiguous proper nouns and medium-confidence detections.
 - **Verification on Copy**: Pre-copy sanity checks for residual unmasked sensitive data (such as SSNs).
