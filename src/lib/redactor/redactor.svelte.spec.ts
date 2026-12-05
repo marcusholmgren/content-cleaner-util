@@ -171,4 +171,38 @@ describe('RedactorState copy safety', () => {
 
 		state.destroy();
 	});
+
+	it('saves a phrase with its label to the dictionary, updates it, and applies it in a new session', async () => {
+		vi.useFakeTimers();
+		const newState = () => {
+			const workerManager = new WorkerManager();
+			workerManager.worker?.terminate();
+			workerManager.worker = null;
+			return new RedactorState(workerManager);
+		};
+
+		const state = newState();
+		await state.init();
+		const first = await state.saveToDictionary(' Acme Corp ', 'customer');
+		expect(first).toEqual({ ok: true, error: undefined });
+		const rule = state.customRuleStore.rules.find((r) => r.value === 'Acme Corp');
+		expect(rule).toMatchObject({ type: 'EXACT', caseSensitive: true, label: 'CUSTOMER' });
+
+		// Saving again updates the label instead of adding a duplicate
+		const second = await state.saveToDictionary('Acme Corp', 'client');
+		expect(second).toMatchObject({ ok: true, updated: true });
+		expect(state.customRuleStore.rules.filter((r) => r.value === 'Acme Corp')).toHaveLength(1);
+		state.destroy();
+
+		// A fresh session loads it from IndexedDB and redacts with the saved label
+		const next = newState();
+		await next.init();
+		next.handleInput('Ticket from Acme Corp, not acme corp.');
+		await vi.advanceTimersByTimeAsync(120);
+		expect(next.sanitizedText).toBe('Ticket from [CLIENT], not acme corp.');
+
+		const saved = next.customRuleStore.rules.find((r) => r.value === 'Acme Corp');
+		if (saved) await next.removeCustomRule(saved.id);
+		next.destroy();
+	});
 });

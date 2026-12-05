@@ -210,6 +210,42 @@ export class RedactorState {
 		this.applyManualRedactions();
 	}
 
+	/**
+	 * Persists a phrase to the custom dictionary with its label, so it is redacted in future sessions.
+	 * Matches like a manual redaction (case-sensitive, whole words). Saving an existing phrase again
+	 * updates its label.
+	 */
+	async saveToDictionary(
+		value: string,
+		label: string
+	): Promise<{ ok: boolean; error?: string; updated?: boolean }> {
+		const phrase = value.trim();
+		if (!phrase) return { ok: false, error: 'Nothing to save.' };
+		const normalized = normalizeManualLabel(label);
+		// EXACT checks word boundaries per edge, the same way manual redactions match.
+		const type = 'EXACT';
+
+		const existing = this.customRuleStore.rules.find(
+			(r) => r.type === type && r.caseSensitive && r.value === phrase
+		);
+		if (existing) {
+			const result = await this.customRuleStore.updateCustomRule(existing.id, {
+				label: normalized,
+				enabled: true
+			});
+			return { ...result, updated: true };
+		}
+
+		const result = await this.customRuleStore.addCustomRule({
+			type,
+			value: phrase,
+			caseSensitive: true,
+			enabled: true,
+			label: normalized
+		});
+		return { ok: result.ok, error: result.error };
+	}
+
 	removeManualRedaction(id: string) {
 		this.manualRedactions = this.manualRedactions.filter((r) => r.id !== id);
 		// Rescan so automatic detections that the manual redaction had overridden come back.

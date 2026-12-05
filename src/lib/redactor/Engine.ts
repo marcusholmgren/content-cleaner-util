@@ -269,7 +269,10 @@ export class CustomRuleEngine {
 		this.compile(rules);
 	}
 
+	private labels = new Map<string, string>();
+
 	public compile(rules: CustomRule[]): void {
+		this.labels = new Map();
 		this.caseSensitiveAutomaton = new AhoCorasickAutomaton();
 		this.caseInsensitiveAutomaton = new AhoCorasickAutomaton();
 		this.hasCaseSensitivePatterns = false;
@@ -281,6 +284,7 @@ export class CustomRuleEngine {
 			const validation = validateCustomRule(rule.type, rule.value);
 			if (!validation.valid) continue;
 
+			if (rule.label) this.labels.set(rule.id, rule.label);
 			const rawVal = rule.value.trim();
 			if (rule.type === 'EXACT' || rule.type === 'PHRASE') {
 				const output: AutomatonOutput = {
@@ -416,7 +420,11 @@ export class CustomRuleEngine {
 			}
 		}
 
-		return ConflictResolver.resolve(entities);
+		const labelled = entities.map((e) => {
+			const label = e.ruleId ? this.labels.get(e.ruleId) : undefined;
+			return label ? { ...e, label } : e;
+		});
+		return ConflictResolver.resolve(labelled);
 	}
 }
 

@@ -24,6 +24,8 @@ export interface CustomRule {
 	caseSensitive: boolean;
 	enabled: boolean;
 	createdAt: number;
+	/** Optional replacement label without brackets (e.g. `CUSTOMER`); defaults to `[CUSTOM]`. */
+	label?: string;
 }
 
 export interface CompiledCustomRule {

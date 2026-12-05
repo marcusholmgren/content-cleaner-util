@@ -33,6 +33,9 @@
 	let pendingSelection: { start: number; end: number; value: string } | null = $state(null);
 	let manualLabel = $state('');
 	let manualLabelInput: HTMLInputElement | undefined = $state();
+	/** Remembered for the session so repeated saves need one checkbox click. */
+	let saveManualToDictionary = $state(false);
+	let manualSaveMessage: { kind: 'ok' | 'error'; text: string } | null = $state(null);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 	let restoredCopyTimeout: ReturnType<typeof setTimeout> | null = null;
 	let toastTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -41,12 +44,14 @@
 	let newRuleType: CustomRuleType = $state('PHRASE');
 	let newRuleValue = $state('');
 	let newRuleCaseSensitive = $state(false);
+	let newRuleLabel = $state('');
 	let ruleFormError: string | null = $state(null);
 
 	// Inline editing state for existing custom rules
 	let editingRuleId: string | null = $state(null);
 	let editRuleType: CustomRuleType = $state('PHRASE');
 	let editRuleValue = $state('');
+	let editRuleLabel = $state('');
 	let editRuleError: string | null = $state(null);
 
 	// Tooltip inspector & verification badge hover state
@@ -145,12 +150,25 @@
 		}
 	}
 
-	function confirmManualRedaction(event: SubmitEvent) {
+	async function confirmManualRedaction(event: SubmitEvent) {
 		event.preventDefault();
 		if (!pendingSelection) return;
-		redactorState.addManualRedaction(pendingSelection.value, manualLabel);
+		const { value } = pendingSelection;
+		redactorState.addManualRedaction(value, manualLabel);
 		pendingSelection = null;
+		manualSaveMessage = null;
 		textarea?.focus();
+
+		if (saveManualToDictionary) {
+			const label = normalizeManualLabel(manualLabel);
+			const result = await redactorState.saveToDictionary(value, label);
+			manualSaveMessage = result.ok
+				? {
+						kind: 'ok',
+						text: `${result.updated ? 'Updated' : 'Saved'} "${truncate(value, 30)}" → [${label}] in the dictionary.`
+					}
+				: { kind: 'error', text: result.error ?? 'Could not save to the dictionary.' };
+		}
 	}
 
 	function cancelManualRedaction() {
@@ -205,7 +223,8 @@
 			type: newRuleType,
 			value: newRuleValue,
 			caseSensitive: newRuleCaseSensitive,
-			enabled: true
+			enabled: true,
+			label: newRuleLabel.trim() ? normalizeManualLabel(newRuleLabel) : undefined
 		});
 
 		if (!result.ok) {
@@ -214,12 +233,14 @@
 		}
 
 		newRuleValue = '';
+		newRuleLabel = '';
 	}
 
 	function startEditingRule(rule: CustomRule) {
 		editingRuleId = rule.id;
 		editRuleType = rule.type;
 		editRuleValue = rule.value;
+		editRuleLabel = rule.label ?? '';
 		editRuleError = null;
 	}
 
@@ -233,7 +254,8 @@
 		editRuleError = null;
 		const result = await redactorState.updateCustomRule(id, {
 			type: editRuleType,
-			value: editRuleValue
+			value: editRuleValue,
+			label: editRuleLabel.trim() ? normalizeManualLabel(editRuleLabel) : undefined
 		});
 		if (!result.ok) {
 			editRuleError = result.error ?? 'Invalid rule update.';
@@ -335,6 +357,13 @@
 </script>
 
 <div class="mx-auto flex max-w-4xl flex-col gap-4 p-4">
+	<!-- Label suggestions shared by the selection bar and the dictionary form -->
+	<datalist id="manual-label-options">
+		{#each COMMON_MANUAL_LABELS as option (option)}
+			<option value={option}></option>
+		{/each}
+	</datalist>
+
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h2 class="text-xl font-bold text-gray-900">PII Redactor</h2>
 		<div class="flex items-center gap-4">
@@ -535,14 +564,18 @@
 					}
 				}}
 			/>
-			<datalist id="manual-label-options">
-				{#each COMMON_MANUAL_LABELS as option (option)}
-					<option value={option}></option>
-				{/each}
-			</datalist>
 			<span class="font-mono text-blue-700" data-testid="manual-label-preview">
 				→ [{normalizeManualLabel(manualLabel)}]
 			</span>
+			<label class="flex cursor-pointer items-center gap-1.5 font-medium">
+				<input
+					type="checkbox"
+					class="rounded border-blue-300 text-blue-600 focus:ring-blue-500"
+					data-testid="manual-save-to-dictionary"
+					bind:checked={saveManualToDictionary}
+				/>
+				Also save to dictionary
+			</label>
 			<button
 				type="submit"
 				class="rounded bg-blue-600 px-3 py-1 font-medium text-white transition hover:bg-blue-700"
@@ -558,9 +591,24 @@
 				Cancel
 			</button>
 			<span class="basis-full text-[11px] text-blue-800/80">
-				Every occurrence is redacted for this session (not saved). Enter to confirm, Esc to cancel.
+				{saveManualToDictionary
+					? "Every occurrence is redacted, and the phrase is saved in this browser's dictionary for future sessions."
+					: 'Every occurrence is redacted for this session (not saved).'}
+				Enter to confirm, Esc to cancel.
 			</span>
 		</form>
+	{/if}
+
+	{#if manualSaveMessage}
+		<p
+			class="text-xs font-medium {manualSaveMessage.kind === 'ok'
+				? 'text-green-700'
+				: 'text-red-600'}"
+			role={manualSaveMessage.kind === 'error' ? 'alert' : 'status'}
+			data-testid="manual-save-message"
+		>
+			{manualSaveMessage.text}
+		</p>
 	{/if}
 
 	{#if redactorState.manualRedactions.length > 0}
@@ -860,6 +908,21 @@
 						Match Case
 					</label>
 
+					<div class="flex flex-col gap-1">
+						<label for="custom-rule-label" class="text-xs font-medium text-gray-700">
+							Label (optional)
+						</label>
+						<input
+							id="custom-rule-label"
+							type="text"
+							list="manual-label-options"
+							bind:value={newRuleLabel}
+							placeholder="CUSTOM"
+							maxlength="40"
+							class="w-32 rounded border border-gray-300 px-2.5 py-1.5 font-mono text-xs text-gray-900 uppercase focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+						/>
+					</div>
+
 					<button
 						type="submit"
 						data-testid="add-custom-rule-btn"
@@ -900,6 +963,7 @@
 						<tr>
 							<th scope="col" class="px-3 py-2">Type</th>
 							<th scope="col" class="px-3 py-2">Phrase / Pattern</th>
+							<th scope="col" class="px-3 py-2">Label</th>
 							<th scope="col" class="px-3 py-2">Match Case</th>
 							<th scope="col" class="px-3 py-2">Enabled</th>
 							<th scope="col" class="px-3 py-2 text-right">Actions</th>
@@ -945,6 +1009,23 @@
 										<span class={!rule.enabled ? 'text-gray-400 line-through' : ''}>
 											{rule.value}
 										</span>
+									{/if}
+								</td>
+
+								<td class="px-3 py-2 font-mono whitespace-nowrap" data-testid="custom-rule-label">
+									{#if editingRuleId === rule.id}
+										<input
+											type="text"
+											aria-label="Edit rule label"
+											list="manual-label-options"
+											bind:value={editRuleLabel}
+											placeholder="CUSTOM"
+											class="w-28 rounded border border-gray-300 px-2 py-1 font-mono text-xs uppercase"
+										/>
+									{:else}
+										<span class={rule.label ? 'text-blue-800' : 'text-gray-400'}
+											>[{rule.label ?? 'CUSTOM'}]</span
+										>
 									{/if}
 								</td>
 

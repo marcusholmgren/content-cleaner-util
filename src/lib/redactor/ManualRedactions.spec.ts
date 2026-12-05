@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyRedactions } from './Engine';
+import { CustomRuleEngine, applyRedactions } from './Engine';
 import {
 	findManualMatches,
 	mergeManualEntities,
@@ -111,5 +111,44 @@ describe('manual redactions with numbered placeholders', () => {
 		const entities = findManualMatches(text, [manual('ABC-1', 'ID_2')]);
 		const map = assignPseudonyms(text, entities, createPseudonymMap());
 		expect(restorePseudonyms('see [ID_2_1]', map).text).toBe('see ABC-1');
+	});
+});
+
+describe('labelled dictionary rules', () => {
+	it('uses the rule label as the replacement and falls back to [CUSTOM]', () => {
+		const engine = new CustomRuleEngine([
+			{
+				id: 'r1',
+				type: 'EXACT',
+				value: 'Acme Corp',
+				caseSensitive: true,
+				enabled: true,
+				createdAt: 0,
+				label: 'CUSTOMER'
+			},
+			{
+				id: 'r2',
+				type: 'PHRASE',
+				value: 'titan',
+				caseSensitive: false,
+				enabled: true,
+				createdAt: 0
+			}
+		]);
+		const text = 'Acme Corp runs Titan';
+		expect(applyRedactions(text, engine.scan(text))).toBe('[CUSTOMER] runs [CUSTOM]');
+
+		// Recompiling without the label drops it
+		engine.compile([
+			{
+				id: 'r1',
+				type: 'EXACT',
+				value: 'Acme Corp',
+				caseSensitive: true,
+				enabled: true,
+				createdAt: 0
+			}
+		]);
+		expect(applyRedactions(text, engine.scan(text))).toBe('[CUSTOM] runs Titan');
 	});
 });

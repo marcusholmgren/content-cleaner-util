@@ -180,4 +180,34 @@ describe('RedactorEditor.svelte Custom Dictionary UI', () => {
 		await userEvent.keyboard('{Escape}');
 		await expect.element(page.getByTestId('manual-redaction-bar')).not.toBeInTheDocument();
 	});
+
+	it('can also save a selected phrase with its label to the dictionary', async () => {
+		render(RedactorEditor);
+		const textarea = page.getByPlaceholder('Paste your text here...');
+		await textarea.fill('Escalated by Hammarby Hockey today');
+		await expect.element(page.getByRole('button', { name: 'Copy Redacted' })).toBeEnabled();
+
+		const el = textarea.element() as HTMLTextAreaElement;
+		const start = el.value.indexOf('Hammarby Hockey');
+		el.focus();
+		el.setSelectionRange(start, start + 'Hammarby Hockey'.length);
+		el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+		await page.getByTestId('manual-label-input').fill('team');
+		await page.getByTestId('manual-save-to-dictionary').click();
+		await page.getByTestId('manual-redact-btn').click();
+
+		await expect
+			.element(page.getByTestId('manual-save-message'))
+			.toHaveTextContent('Saved "Hammarby Hockey" → [TEAM] in the dictionary.');
+		const row = page.getByTestId('custom-rule-row');
+		await expect.element(row).toHaveTextContent('Hammarby Hockey');
+		await expect.element(page.getByTestId('custom-rule-label')).toHaveTextContent('[TEAM]');
+		await expect
+			.element(page.getByTestId('sanitized-preview'))
+			.toHaveTextContent('Escalated by [TEAM] today');
+
+		await page.getByTestId('remove-custom-rule-btn').click();
+		await expect.element(page.getByTestId('empty-custom-rules')).toBeInTheDocument();
+	});
 });
