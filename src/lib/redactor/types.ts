@@ -12,7 +12,8 @@ export type EntityType =
 	| 'SUSPECTED_TOKEN'
 	| 'AMBIGUOUS_PER'
 	| 'AMBIGUOUS_ORG'
-	| 'CUSTOM_RULE';
+	| 'CUSTOM_RULE'
+	| 'MANUAL';
 
 export type CustomRuleType = 'EXACT' | 'PHRASE' | 'REGEX';
 
@@ -23,6 +24,8 @@ export interface CustomRule {
 	caseSensitive: boolean;
 	enabled: boolean;
 	createdAt: number;
+	/** Optional replacement label without brackets (e.g. `CUSTOMER`); defaults to `[CUSTOM]`. */
+	label?: string;
 }
 
 export interface CompiledCustomRule {
@@ -44,12 +47,14 @@ export interface RedactionEntity {
 	type: EntityType;
 	start: number;
 	end: number;
-	source: 'REGEX' | 'CUSTOM' | 'NER';
+	source: 'REGEX' | 'CUSTOM' | 'NER' | 'MANUAL';
 	confidence: number;
 	ambiguous?: boolean;
 	redacted?: boolean;
 	ruleId?: string;
 	ruleValue?: string;
+	/** Custom replacement label (without brackets) for manual redactions, e.g. `CUSTOMER`. */
+	label?: string;
 }
 
 export interface ScanConfig {

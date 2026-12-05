@@ -123,4 +123,86 @@ describe('RedactorState copy safety', () => {
 
 		state.destroy();
 	});
+
+	it('applies manual redactions to every occurrence, keeps them across rescans, and removes them', async () => {
+		vi.useFakeTimers();
+		const workerManager = new WorkerManager();
+		workerManager.worker?.terminate();
+		workerManager.worker = null;
+
+		const state = new RedactorState(workerManager);
+		state.handleInput('Ticket from Acme Corp (anna@x.se). Acme Corp is waiting.');
+		await vi.advanceTimersByTimeAsync(120);
+		expect(state.sanitizedText).toBe('Ticket from Acme Corp ([EMAIL]). Acme Corp is waiting.');
+
+		state.addManualRedaction('Acme Corp', 'customer');
+		expect(state.sanitizedText).toBe('Ticket from [CUSTOMER] ([EMAIL]). [CUSTOMER] is waiting.');
+
+		// Survives editing and rescanning
+		state.handleInput('Acme Corp called again.');
+		await vi.advanceTimersByTimeAsync(120);
+		expect(state.sanitizedText).toBe('[CUSTOMER] called again.');
+
+		// Re-adding the same phrase replaces its label instead of duplicating it
+		state.addManualRedaction('Acme Corp', 'org');
+		expect(state.manualRedactions).toHaveLength(1);
+		expect(state.sanitizedText).toBe('[ORG] called again.');
+
+		state.removeManualRedaction(state.manualRedactions[0].id);
+		await vi.advanceTimersByTimeAsync(120);
+		expect(state.sanitizedText).toBe('Acme Corp called again.');
+
+		state.destroy();
+	});
+
+	it('lets a manual redaction override an overlapping automatic detection', async () => {
+		vi.useFakeTimers();
+		const workerManager = new WorkerManager();
+		workerManager.worker?.terminate();
+		workerManager.worker = null;
+
+		const state = new RedactorState(workerManager);
+		state.handleInput('Mail anna@x.se now');
+		await vi.advanceTimersByTimeAsync(120);
+
+		state.addManualRedaction('anna@x.se', 'support inbox');
+		expect(state.sanitizedText).toBe('Mail [SUPPORT_INBOX] now');
+		expect(state.entities.filter((e) => e.type === 'EMAIL')).toHaveLength(0);
+
+		state.destroy();
+	});
+
+	it('saves a phrase with its label to the dictionary, updates it, and applies it in a new session', async () => {
+		vi.useFakeTimers();
+		const newState = () => {
+			const workerManager = new WorkerManager();
+			workerManager.worker?.terminate();
+			workerManager.worker = null;
+			return new RedactorState(workerManager);
+		};
+
+		const state = newState();
+		await state.init();
+		const first = await state.saveToDictionary(' Acme Corp ', 'customer');
+		expect(first).toEqual({ ok: true, error: undefined });
+		const rule = state.customRuleStore.rules.find((r) => r.value === 'Acme Corp');
+		expect(rule).toMatchObject({ type: 'EXACT', caseSensitive: true, label: 'CUSTOMER' });
+
+		// Saving again updates the label instead of adding a duplicate
+		const second = await state.saveToDictionary('Acme Corp', 'client');
+		expect(second).toMatchObject({ ok: true, updated: true });
+		expect(state.customRuleStore.rules.filter((r) => r.value === 'Acme Corp')).toHaveLength(1);
+		state.destroy();
+
+		// A fresh session loads it from IndexedDB and redacts with the saved label
+		const next = newState();
+		await next.init();
+		next.handleInput('Ticket from Acme Corp, not acme corp.');
+		await vi.advanceTimersByTimeAsync(120);
+		expect(next.sanitizedText).toBe('Ticket from [CLIENT], not acme corp.');
+
+		const saved = next.customRuleStore.rules.find((r) => r.value === 'Acme Corp');
+		if (saved) await next.removeCustomRule(saved.id);
+		next.destroy();
+	});
 });

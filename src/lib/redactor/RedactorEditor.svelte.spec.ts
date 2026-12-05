@@ -1,4 +1,4 @@
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { describe, expect, it } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import RedactorEditor from './RedactorEditor.svelte';
@@ -126,5 +126,88 @@ describe('RedactorEditor.svelte Custom Dictionary UI', () => {
 		await page.getByTestId('clear-mapping-btn').click();
 		await expect.element(preview).toHaveTextContent('Contact [EMAIL_1] or [EMAIL_2]');
 		await expect.element(page.getByTestId('restored-output')).not.toBeInTheDocument();
+	});
+
+	it('redacts a mouse selection with a suggested, pre-selected label that typing replaces', async () => {
+		render(RedactorEditor);
+
+		const textarea = page.getByPlaceholder('Paste your text here...');
+		await textarea.fill('Customer Erik Svensson reported it. Erik Svensson again.');
+		await expect.element(page.getByRole('button', { name: 'Copy Redacted' })).toBeEnabled();
+
+		// Simulate selecting "Erik Svensson" with the mouse
+		const el = textarea.element() as HTMLTextAreaElement;
+		const start = el.value.indexOf('Erik Svensson');
+		el.focus();
+		el.setSelectionRange(start, start + 'Erik Svensson'.length);
+		el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+		const bar = page.getByTestId('manual-redaction-bar');
+		await expect.element(bar).toBeInTheDocument();
+		const label = page.getByTestId('manual-label-input');
+		await expect.element(label).toHaveValue('NAME');
+		await expect.element(label).toHaveFocus();
+
+		// The suggestion is selected, so typing replaces it
+		const input = label.element() as HTMLInputElement;
+		expect([input.selectionStart, input.selectionEnd]).toEqual([0, 4]);
+		await label.fill('reporter');
+		await expect.element(page.getByTestId('manual-label-preview')).toHaveTextContent('[REPORTER]');
+		await page.getByTestId('manual-redact-btn').click();
+
+		await expect.element(bar).not.toBeInTheDocument();
+		await expect
+			.element(page.getByTestId('sanitized-preview'))
+			.toHaveTextContent('Customer [REPORTER] reported it. [REPORTER] again.');
+		await expect.element(page.getByTestId('manual-redaction-list')).toHaveTextContent('[REPORTER]');
+
+		// Removing it brings the original text back
+		await page.getByRole('button', { name: 'Stop redacting Erik Svensson' }).click();
+		await expect.element(page.getByTestId('manual-redaction-list')).not.toBeInTheDocument();
+	});
+
+	it('cancels the selection bar with Escape', async () => {
+		render(RedactorEditor);
+		const textarea = page.getByPlaceholder('Paste your text here...');
+		await textarea.fill('Order 4711 shipped');
+
+		const el = textarea.element() as HTMLTextAreaElement;
+		el.focus();
+		el.setSelectionRange(6, 10);
+		el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+		await expect.element(page.getByTestId('manual-label-input')).toHaveValue('NUMBER');
+		await userEvent.keyboard('{Escape}');
+		await expect.element(page.getByTestId('manual-redaction-bar')).not.toBeInTheDocument();
+	});
+
+	it('can also save a selected phrase with its label to the dictionary', async () => {
+		render(RedactorEditor);
+		const textarea = page.getByPlaceholder('Paste your text here...');
+		await textarea.fill('Escalated by Hammarby Hockey today');
+		await expect.element(page.getByRole('button', { name: 'Copy Redacted' })).toBeEnabled();
+
+		const el = textarea.element() as HTMLTextAreaElement;
+		const start = el.value.indexOf('Hammarby Hockey');
+		el.focus();
+		el.setSelectionRange(start, start + 'Hammarby Hockey'.length);
+		el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+		await page.getByTestId('manual-label-input').fill('team');
+		await page.getByTestId('manual-save-to-dictionary').click();
+		await page.getByTestId('manual-redact-btn').click();
+
+		await expect
+			.element(page.getByTestId('manual-save-message'))
+			.toHaveTextContent('Saved "Hammarby Hockey" → [TEAM] in the dictionary.');
+		const row = page.getByTestId('custom-rule-row');
+		await expect.element(row).toHaveTextContent('Hammarby Hockey');
+		await expect.element(page.getByTestId('custom-rule-label')).toHaveTextContent('[TEAM]');
+		await expect
+			.element(page.getByTestId('sanitized-preview'))
+			.toHaveTextContent('Escalated by [TEAM] today');
+
+		await page.getByTestId('remove-custom-rule-btn').click();
+		await expect.element(page.getByTestId('empty-custom-rules')).toBeInTheDocument();
 	});
 });

@@ -107,7 +107,8 @@ export class WorkerManager {
 			value: String(r.value),
 			caseSensitive: Boolean(r.caseSensitive),
 			enabled: Boolean(r.enabled),
-			createdAt: Number(r.createdAt)
+			createdAt: Number(r.createdAt),
+			...(r.label ? { label: String(r.label) } : {})
 		}));
 		this.latestCustomRules = plainRules;
 		this.fallbackCustomEngine.compile(plainRules);
