@@ -16,6 +16,8 @@ export const DEFAULT_ENABLED_TYPES: EntityType[] = [
 	'IP',
 	'CREDIT_CARD',
 	'SSN',
+	'PHONE',
+	'ADDRESS',
 	'SUSPECTED_TOKEN',
 	'AMBIGUOUS_PER',
 	'AMBIGUOUS_ORG',
@@ -34,6 +36,8 @@ export const REDACTION_LABELS: Record<EntityType, string> = {
 	IP: '[IP]',
 	CREDIT_CARD: '[CREDIT_CARD]',
 	SSN: '[SSN]',
+	PHONE: '[PHONE]',
+	ADDRESS: '[ADDRESS]',
 	CUSTOM_RULE: '[CUSTOM]'
 };
 
@@ -46,6 +50,8 @@ const ENTITY_TYPE_TO_ENUM: Record<EntityType, number> = {
 	IP: 6,
 	CREDIT_CARD: 7,
 	SSN: 12,
+	PHONE: 13,
+	ADDRESS: 14,
 	SUSPECTED_TOKEN: 8,
 	AMBIGUOUS_PER: 9,
 	AMBIGUOUS_ORG: 10,
@@ -64,7 +70,9 @@ const ENUM_TO_ENTITY_TYPE: Record<number, EntityType> = {
 	9: 'AMBIGUOUS_PER',
 	10: 'AMBIGUOUS_ORG',
 	11: 'CUSTOM_RULE',
-	12: 'SSN'
+	12: 'SSN',
+	13: 'PHONE',
+	14: 'ADDRESS'
 };
 
 const AMBIGUOUS_PROPER_NOUNS = new Set([
@@ -528,7 +536,7 @@ const REGEX_RULES: RegexRule[] = [
 	}
 ];
 
-function isTypeEnabled(type: EntityType, enabledTypes?: EntityType[]): boolean {
+export function isTypeEnabled(type: EntityType, enabledTypes?: EntityType[]): boolean {
 	if (!enabledTypes || enabledTypes.length === 0) return true;
 	if (enabledTypes.includes(type)) return true;
 	if (type === 'SUSPECTED_TOKEN' && enabledTypes.includes('TOKEN')) return true;

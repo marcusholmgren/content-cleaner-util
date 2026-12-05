@@ -101,4 +101,26 @@ describe('RedactorState copy safety', () => {
 
 		state.destroy();
 	});
+
+	it('only requests the optional phone/address model when enabled, and rescans on change', async () => {
+		vi.useFakeTimers();
+		const workerManager = new WorkerManager();
+		const scan = vi.spyOn(workerManager, 'scan').mockResolvedValue({
+			type: 'SCAN_SUCCESS',
+			jobId: 1,
+			entities: []
+		});
+
+		const state = new RedactorState(workerManager);
+		state.handleInput('Call 070-123 45 67');
+		await vi.advanceTimersByTimeAsync(120);
+		expect(scan.mock.calls.at(-1)?.[1]).toMatchObject({ extendedModel: false });
+
+		state.setExtendedModel(true);
+		await vi.advanceTimersByTimeAsync(120);
+		expect(scan).toHaveBeenCalledTimes(2);
+		expect(scan.mock.calls.at(-1)?.[1]).toMatchObject({ extendedModel: true });
+
+		state.destroy();
+	});
 });

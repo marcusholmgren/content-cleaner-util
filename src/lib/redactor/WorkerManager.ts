@@ -131,7 +131,8 @@ export class WorkerManager {
 		const jobId = ++this.currentJobId;
 		const resolvedConfig: ScanConfig = {
 			aggressiveMode: Boolean(config?.aggressiveMode ?? false),
-			enabledTypes: config?.enabledTypes ? [...config.enabledTypes] : [...DEFAULT_ENABLED_TYPES]
+			enabledTypes: config?.enabledTypes ? [...config.enabledTypes] : [...DEFAULT_ENABLED_TYPES],
+			extendedModel: Boolean(config?.extendedModel ?? false)
 		};
 
 		if (!this.worker) {

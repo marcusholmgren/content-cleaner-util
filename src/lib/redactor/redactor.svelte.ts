@@ -31,6 +31,8 @@ export class RedactorState {
 	entities = $state<RedactionEntity[]>([]);
 	aggressiveMode = $state(false);
 	enabledTypes = $state<EntityType[]>([...DEFAULT_ENABLED_TYPES]);
+	/** Opt-in second model (phone numbers, addresses); a ~317 MB one-time download. */
+	extendedModel = $state(false);
 	runtimeDevice = $state<RuntimeDevice>('regex-only');
 	lastDurationMs = $state<number | null>(null);
 	verificationWarnings = $state<string[]>([]);
@@ -134,7 +136,8 @@ export class RedactorState {
 		try {
 			const result = await this.workerManager.scan(text, {
 				aggressiveMode: Boolean(this.aggressiveMode),
-				enabledTypes: $state.snapshot(this.enabledTypes)
+				enabledTypes: $state.snapshot(this.enabledTypes),
+				extendedModel: this.extendedModel
 			});
 
 			// Drop stale responses if newer input has already arrived or resolved
@@ -197,6 +200,13 @@ export class RedactorState {
 
 	setAggressiveMode(enabled: boolean) {
 		this.aggressiveMode = enabled;
+		if (this.rawText.trim().length > 0) {
+			this.handleInput(this.rawText);
+		}
+	}
+
+	setExtendedModel(enabled: boolean) {
+		this.extendedModel = enabled;
 		if (this.rawText.trim().length > 0) {
 			this.handleInput(this.rawText);
 		}

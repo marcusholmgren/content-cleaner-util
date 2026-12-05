@@ -56,6 +56,8 @@
 		{ type: 'TOKEN', label: 'Tokens & Secrets' },
 		{ type: 'CREDIT_CARD', label: 'Credit Cards' },
 		{ type: 'SSN', label: 'SSNs' },
+		{ type: 'PHONE', label: 'Phone Numbers' },
+		{ type: 'ADDRESS', label: 'Addresses' },
 		{ type: 'CUSTOM_RULE', label: 'Custom Dictionary' }
 	];
 
@@ -318,6 +320,20 @@
 					{/each}
 				</div>
 			</div>
+
+			<label
+				class="flex cursor-pointer items-center gap-1.5 font-medium text-gray-700"
+				title="Detects phone numbers and street addresses with a second model. One-time ~317 MB download, cached by the browser."
+			>
+				<input
+					type="checkbox"
+					class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+					data-testid="extended-model-toggle"
+					checked={redactorState.extendedModel}
+					onchange={(e) => redactorState.setExtendedModel((e.target as HTMLInputElement).checked)}
+				/>
+				Phone &amp; address model (317&nbsp;MB)
+			</label>
 
 			<label class="flex cursor-pointer items-center gap-1.5 font-medium text-gray-700">
 				<input
