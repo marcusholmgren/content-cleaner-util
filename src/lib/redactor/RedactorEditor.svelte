@@ -1,7 +1,12 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { buildHighlightSegments, getViewportCharRange, validateCustomRule } from './Engine';
 	import { RedactorState } from './redactor.svelte';
+	import {
+		COMMON_MANUAL_LABELS,
+		normalizeManualLabel,
+		suggestManualLabel
+	} from './ManualRedactions';
 	import type { LabelMode } from './Pseudonymizer';
 	import type { CustomRule, CustomRuleType, EntityType, RedactionEntity } from './types';
 
@@ -23,6 +28,11 @@
 	let copied = $state(false);
 	let showCopyDisclaimerToast = $state(false);
 	let restoredCopied = $state(false);
+
+	// Manual "redact selection" state
+	let pendingSelection: { start: number; end: number; value: string } | null = $state(null);
+	let manualLabel = $state('');
+	let manualLabelInput: HTMLInputElement | undefined = $state();
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 	let restoredCopyTimeout: ReturnType<typeof setTimeout> | null = null;
 	let toastTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -91,8 +101,65 @@
 
 	function handleInput(event: Event) {
 		const target = event.target as HTMLTextAreaElement;
+		pendingSelection = null; // offsets are stale once the text changes
 		redactorState.handleInput(target.value);
 		syncScroll();
+	}
+
+	/**
+	 * Captures the textarea selection for manual redaction. With `focusLabel` (mouse selection) the label
+	 * field is focused with its suggested value selected, so typing replaces it and Enter confirms.
+	 * Keyboard selection does not steal focus, so Shift+arrows can keep extending it.
+	 */
+	async function captureSelection(focusLabel: boolean) {
+		if (!textarea) return;
+		let start = textarea.selectionStart;
+		let end = textarea.selectionEnd;
+		const text = redactorState.rawText;
+		while (start < end && /\s/.test(text[start])) start++;
+		while (end > start && /\s/.test(text[end - 1])) end--;
+
+		if (end <= start) {
+			pendingSelection = null;
+			return;
+		}
+
+		const value = text.slice(start, end);
+		if (pendingSelection?.value !== value) {
+			manualLabel = suggestManualLabel(value);
+		}
+		pendingSelection = { start, end, value };
+
+		if (focusLabel) {
+			await tick();
+			manualLabelInput?.focus();
+			manualLabelInput?.select();
+		}
+	}
+
+	function handleTextareaKeyup(event: KeyboardEvent) {
+		if (event.shiftKey || (event.key === 'a' && (event.ctrlKey || event.metaKey))) {
+			void captureSelection(false);
+		} else if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') {
+			pendingSelection = null;
+		}
+	}
+
+	function confirmManualRedaction(event: SubmitEvent) {
+		event.preventDefault();
+		if (!pendingSelection) return;
+		redactorState.addManualRedaction(pendingSelection.value, manualLabel);
+		pendingSelection = null;
+		textarea?.focus();
+	}
+
+	function cancelManualRedaction() {
+		pendingSelection = null;
+		textarea?.focus();
+	}
+
+	function truncate(value: string, max = 40): string {
+		return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 	}
 
 	function syncScroll() {
@@ -230,6 +297,10 @@
 			return `underline decoration-gray-400 decoration-dotted rounded-xs${emphasis}`;
 		}
 
+		if (entity.source === 'MANUAL') {
+			return `bg-blue-200/80 underline decoration-blue-600 decoration-2 rounded-xs${emphasis}`;
+		}
+
 		if (entity.source === 'CUSTOM' || entity.type === 'CUSTOM_RULE') {
 			return `bg-purple-200/75 underline decoration-purple-600 decoration-dashed decoration-2 rounded-xs${emphasis}`;
 		}
@@ -243,6 +314,9 @@
 
 	function getEntityInspectorLabel(entity: RedactionEntity): string {
 		const matchedText = redactorState.rawText.slice(entity.start, entity.end);
+		if (entity.source === 'MANUAL') {
+			return `Manually redacted as [${entity.label ?? 'REDACTED'}]: "${matchedText}"`;
+		}
 		if (entity.source === 'CUSTOM' || entity.type === 'CUSTOM_RULE') {
 			return `Custom Rule Matched: "${entity.ruleValue ?? matchedText}"`;
 		}
@@ -432,8 +506,83 @@
 			oninput={handleInput}
 			onscroll={syncScroll}
 			onclick={handleTextareaClick}
+			onmouseup={() => captureSelection(true)}
+			onkeyup={handleTextareaKeyup}
 			placeholder="Paste your text here..."></textarea>
 	</div>
+
+	{#if pendingSelection}
+		<form
+			class="flex flex-wrap items-center gap-2 rounded border border-blue-300 bg-blue-50 px-3 py-2 text-xs text-blue-950"
+			data-testid="manual-redaction-bar"
+			onsubmit={confirmManualRedaction}
+		>
+			<span>
+				Redact <span class="font-mono font-semibold">"{truncate(pendingSelection.value)}"</span> as
+			</span>
+			<input
+				bind:this={manualLabelInput}
+				bind:value={manualLabel}
+				list="manual-label-options"
+				aria-label="Redaction label"
+				data-testid="manual-label-input"
+				maxlength="40"
+				class="w-36 rounded border border-blue-300 bg-white px-2 py-1 font-mono text-xs uppercase focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+				onkeydown={(e) => {
+					if (e.key === 'Escape') {
+						e.preventDefault();
+						cancelManualRedaction();
+					}
+				}}
+			/>
+			<datalist id="manual-label-options">
+				{#each COMMON_MANUAL_LABELS as option (option)}
+					<option value={option}></option>
+				{/each}
+			</datalist>
+			<span class="font-mono text-blue-700" data-testid="manual-label-preview">
+				→ [{normalizeManualLabel(manualLabel)}]
+			</span>
+			<button
+				type="submit"
+				class="rounded bg-blue-600 px-3 py-1 font-medium text-white transition hover:bg-blue-700"
+				data-testid="manual-redact-btn"
+			>
+				Redact
+			</button>
+			<button
+				type="button"
+				class="font-medium text-blue-800 hover:text-blue-950"
+				onclick={cancelManualRedaction}
+			>
+				Cancel
+			</button>
+			<span class="basis-full text-[11px] text-blue-800/80">
+				Every occurrence is redacted for this session (not saved). Enter to confirm, Esc to cancel.
+			</span>
+		</form>
+	{/if}
+
+	{#if redactorState.manualRedactions.length > 0}
+		<div class="flex flex-wrap items-center gap-2 text-xs" data-testid="manual-redaction-list">
+			<span class="font-semibold text-gray-700">Manual redactions:</span>
+			{#each redactorState.manualRedactions as item (item.id)}
+				<span
+					class="inline-flex items-center gap-1.5 rounded border border-blue-300 bg-blue-50 py-0.5 pr-1 pl-2 font-mono text-blue-900"
+				>
+					"{truncate(item.value, 30)}" → [{item.label}]
+					<button
+						type="button"
+						class="rounded px-1 text-blue-700 hover:bg-blue-100 hover:text-blue-950"
+						aria-label="Stop redacting {item.value}"
+						onclick={() => redactorState.removeManualRedaction(item.id)}
+					>
+						×
+					</button>
+				</span>
+			{/each}
+		</div>
+	{/if}
 
 	{#if verificationBadges.length > 0}
 		<div class="mt-3 flex flex-wrap gap-2" data-testid="verification-status-panel">

@@ -24,7 +24,8 @@ export const PSEUDONYM_PREFIXES: Record<EntityType, string> = {
 	SSN: 'SSN',
 	PHONE: 'PHONE',
 	ADDRESS: 'ADDRESS',
-	CUSTOM_RULE: 'CUSTOM'
+	CUSTOM_RULE: 'CUSTOM',
+	MANUAL: 'REDACTED'
 };
 
 const KNOWN_PREFIXES = [...new Set(Object.values(PSEUDONYM_PREFIXES))];
@@ -62,8 +63,13 @@ export function normalizeEntityValue(value: string, type: EntityType): string {
 	return CASE_SENSITIVE_TYPES.has(type) ? collapsed : collapsed.toLowerCase();
 }
 
-function entityKey(type: EntityType, original: string): string {
-	return `${PSEUDONYM_PREFIXES[type] ?? type}|${normalizeEntityValue(original, type)}`;
+/** Manual redactions use their own label as the prefix (`[CUSTOMER_1]`). */
+function prefixOf(entity: RedactionEntity): string {
+	return entity.label || (PSEUDONYM_PREFIXES[entity.type] ?? entity.type);
+}
+
+function entityKey(entity: RedactionEntity, original: string): string {
+	return `${prefixOf(entity)}|${normalizeEntityValue(original, entity.type)}`;
 }
 
 function isValidSpan(text: string, entity: RedactionEntity): boolean {
@@ -92,7 +98,7 @@ export function assignPseudonyms(
 	for (const entity of sorted) {
 		if (entity.redacted === false || !isValidSpan(text, entity)) continue;
 		const original = text.slice(entity.start, entity.end);
-		const key = entityKey(entity.type, original);
+		const key = entityKey(entity, original);
 		if (!normalizeEntityValue(original, entity.type)) continue;
 
 		const current: PseudonymMap = next ?? map;
@@ -106,7 +112,7 @@ export function assignPseudonyms(
 			};
 		}
 
-		const prefix = PSEUDONYM_PREFIXES[entity.type] ?? entity.type;
+		const prefix = prefixOf(entity);
 		const n = (next.counters[prefix] ?? 0) + 1;
 		const placeholder = `[${prefix}_${n}]`;
 		next.counters[prefix] = n;
@@ -123,7 +129,7 @@ export function lookupPseudonym(
 	entity: RedactionEntity,
 	original: string
 ): string | null {
-	return map.byKey[entityKey(entity.type, original)] ?? null;
+	return map.byKey[entityKey(entity, original)] ?? null;
 }
 
 export function listPseudonyms(map: PseudonymMap): PseudonymEntry[] {
@@ -149,8 +155,16 @@ export interface RestoreResult {
  * Builds the placeholder matcher. Matches `[PERSON_1]` and, because LLMs sometimes drop the
  * brackets, a bare `PERSON_1` as a whole word. Matching is case-insensitive (`[Person_1]`).
  */
-function buildPlaceholderRegex(): RegExp {
-	const prefixes = KNOWN_PREFIXES.join('|');
+function buildPlaceholderRegex(map: PseudonymMap): RegExp {
+	// Built-in prefixes plus custom labels from manual redactions; longest first so `ID_2` beats `ID`.
+	const all = new Set([
+		...KNOWN_PREFIXES,
+		...Object.values(map.byPlaceholder).map((e) => e.prefix)
+	]);
+	const prefixes = [...all]
+		.sort((a, b) => b.length - a.length)
+		.map(escapeRegExp)
+		.join('|');
 	return new RegExp(`\\[\\s*(${prefixes})_(\\d+)\\s*\\]|\\b(${prefixes})_(\\d+)\\b`, 'gi');
 }
 
@@ -162,7 +176,7 @@ export function restorePseudonyms(text: string, map: PseudonymMap): RestoreResul
 	const unknown = new Set<string>();
 
 	const restored = text.replace(
-		buildPlaceholderRegex(),
+		buildPlaceholderRegex(map),
 		(match, bPrefix?: string, bNum?: string, rPrefix?: string, rNum?: string) => {
 			const prefix = (bPrefix ?? rPrefix ?? '').toUpperCase();
 			const num = bNum ?? rNum ?? '';

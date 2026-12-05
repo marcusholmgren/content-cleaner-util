@@ -6,6 +6,12 @@ import {
 	type VerificationResult
 } from './Engine';
 import {
+	findManualMatches,
+	mergeManualEntities,
+	normalizeManualLabel,
+	type ManualRedaction
+} from './ManualRedactions';
+import {
 	assignPseudonyms,
 	createPseudonymMap,
 	findUnredactedRepeats,
@@ -42,6 +48,8 @@ export class RedactorState {
 	/** In-memory only: maps placeholders back to originals. Never persisted or sent anywhere. */
 	pseudonymMap = $state<PseudonymMap>(createPseudonymMap());
 	restoreInput = $state('');
+	/** Phrases the user selected and redacted by hand. In memory only (they are usually real PII). */
+	manualRedactions = $state<ManualRedaction[]>([]);
 
 	workerManager: WorkerManager;
 	customRuleStore: CustomRuleStore;
@@ -147,7 +155,10 @@ export class RedactorState {
 
 			if (result.jobId >= this.lastJobId) {
 				this.lastJobId = result.jobId;
-				this.entities = result.entities ?? [];
+				this.entities = mergeManualEntities(
+					result.entities ?? [],
+					findManualMatches(text, this.manualRedactions)
+				);
 				this.refreshPseudonyms();
 				this.isScanStale = false;
 				this.verificationReports = result.verificationReports ?? [];
@@ -181,6 +192,39 @@ export class RedactorState {
 	/** Assigns placeholders to newly redacted values; existing assignments never change. */
 	private refreshPseudonyms() {
 		this.pseudonymMap = assignPseudonyms(this.rawText, this.entities, this.pseudonymMap);
+	}
+
+	/**
+	 * Redacts every occurrence of `value` with `[LABEL]` for the rest of the session.
+	 * Adding the same phrase again replaces its label.
+	 */
+	addManualRedaction(value: string, label: string) {
+		const phrase = value.trim();
+		if (!phrase) return;
+		const normalized = normalizeManualLabel(label);
+		const others = this.manualRedactions.filter((r) => r.value !== phrase);
+		this.manualRedactions = [
+			...others,
+			{ id: `manual-${Date.now()}-${others.length}`, value: phrase, label: normalized }
+		];
+		this.applyManualRedactions();
+	}
+
+	removeManualRedaction(id: string) {
+		this.manualRedactions = this.manualRedactions.filter((r) => r.id !== id);
+		// Rescan so automatic detections that the manual redaction had overridden come back.
+		if (this.rawText.trim().length > 0) {
+			this.handleInput(this.rawText);
+		}
+	}
+
+	/** Re-applies manual redactions on top of the latest automatic detections, without a rescan. */
+	private applyManualRedactions() {
+		this.entities = mergeManualEntities(
+			this.entities,
+			findManualMatches(this.rawText, this.manualRedactions)
+		);
+		this.refreshPseudonyms();
 	}
 
 	setLabelMode(mode: LabelMode) {

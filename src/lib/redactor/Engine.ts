@@ -38,7 +38,8 @@ export const REDACTION_LABELS: Record<EntityType, string> = {
 	SSN: '[SSN]',
 	PHONE: '[PHONE]',
 	ADDRESS: '[ADDRESS]',
-	CUSTOM_RULE: '[CUSTOM]'
+	CUSTOM_RULE: '[CUSTOM]',
+	MANUAL: '[REDACTED]'
 };
 
 const ENTITY_TYPE_TO_ENUM: Record<EntityType, number> = {
@@ -55,7 +56,8 @@ const ENTITY_TYPE_TO_ENUM: Record<EntityType, number> = {
 	SUSPECTED_TOKEN: 8,
 	AMBIGUOUS_PER: 9,
 	AMBIGUOUS_ORG: 10,
-	CUSTOM_RULE: 11
+	CUSTOM_RULE: 11,
+	MANUAL: 15
 };
 
 const ENUM_TO_ENTITY_TYPE: Record<number, EntityType> = {
@@ -72,7 +74,8 @@ const ENUM_TO_ENTITY_TYPE: Record<number, EntityType> = {
 	11: 'CUSTOM_RULE',
 	12: 'SSN',
 	13: 'PHONE',
-	14: 'ADDRESS'
+	14: 'ADDRESS',
+	15: 'MANUAL'
 };
 
 const AMBIGUOUS_PROPER_NOUNS = new Set([
@@ -1173,7 +1176,9 @@ export function applyRedactions(
 
 		result += text.slice(lastIndex, entity.start);
 		const custom = resolveLabel?.(entity, text.slice(entity.start, entity.end));
-		result += custom || (REDACTION_LABELS[entity.type] ?? `[${entity.type}]`);
+		result +=
+			custom ||
+			(entity.label ? `[${entity.label}]` : (REDACTION_LABELS[entity.type] ?? `[${entity.type}]`));
 		lastIndex = entity.end;
 	}
 	result += text.slice(lastIndex);

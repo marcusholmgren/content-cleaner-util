@@ -123,4 +123,52 @@ describe('RedactorState copy safety', () => {
 
 		state.destroy();
 	});
+
+	it('applies manual redactions to every occurrence, keeps them across rescans, and removes them', async () => {
+		vi.useFakeTimers();
+		const workerManager = new WorkerManager();
+		workerManager.worker?.terminate();
+		workerManager.worker = null;
+
+		const state = new RedactorState(workerManager);
+		state.handleInput('Ticket from Acme Corp (anna@x.se). Acme Corp is waiting.');
+		await vi.advanceTimersByTimeAsync(120);
+		expect(state.sanitizedText).toBe('Ticket from Acme Corp ([EMAIL]). Acme Corp is waiting.');
+
+		state.addManualRedaction('Acme Corp', 'customer');
+		expect(state.sanitizedText).toBe('Ticket from [CUSTOMER] ([EMAIL]). [CUSTOMER] is waiting.');
+
+		// Survives editing and rescanning
+		state.handleInput('Acme Corp called again.');
+		await vi.advanceTimersByTimeAsync(120);
+		expect(state.sanitizedText).toBe('[CUSTOMER] called again.');
+
+		// Re-adding the same phrase replaces its label instead of duplicating it
+		state.addManualRedaction('Acme Corp', 'org');
+		expect(state.manualRedactions).toHaveLength(1);
+		expect(state.sanitizedText).toBe('[ORG] called again.');
+
+		state.removeManualRedaction(state.manualRedactions[0].id);
+		await vi.advanceTimersByTimeAsync(120);
+		expect(state.sanitizedText).toBe('Acme Corp called again.');
+
+		state.destroy();
+	});
+
+	it('lets a manual redaction override an overlapping automatic detection', async () => {
+		vi.useFakeTimers();
+		const workerManager = new WorkerManager();
+		workerManager.worker?.terminate();
+		workerManager.worker = null;
+
+		const state = new RedactorState(workerManager);
+		state.handleInput('Mail anna@x.se now');
+		await vi.advanceTimersByTimeAsync(120);
+
+		state.addManualRedaction('anna@x.se', 'support inbox');
+		expect(state.sanitizedText).toBe('Mail [SUPPORT_INBOX] now');
+		expect(state.entities.filter((e) => e.type === 'EMAIL')).toHaveLength(0);
+
+		state.destroy();
+	});
 });
